@@ -21,7 +21,7 @@ Shorts stream in an endless swipe-up feed.
 ## Quick start
 
 ```bash
-git clone https://github.com/YOUR_USERNAME/shorts-player.git
+git clone https://github.com/coolbluelife/shorts-player.git
 cd shorts-player
 ```
 
@@ -46,6 +46,20 @@ uvicorn server:app --port 8777
 ```
 
 Requires **Python 3.10+**.
+
+## Deploy to the cloud (access from any phone)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/coolbluelife/shorts-player)
+
+This repo includes a `render.yaml` blueprint — one click deploys it on
+[Render](https://render.com)'s free tier and gives you a permanent public URL
+(e.g. `https://shorts-player.onrender.com`) usable from any mobile browser.
+
+Notes on the free tier:
+- The service **sleeps after 15 min idle**; the first request after that takes
+  ~30–60 s to wake up. Subsequent loads are fast.
+- Videos play via YouTube's official iframe embeds, so playback is **not**
+  proxied through the server — it stays fast even on the free tier.
 
 ## Optional: enable the LLM query expander
 
