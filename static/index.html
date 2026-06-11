@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Shorts Player</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { height:100%; background:#000; color:#fff; font-family:system-ui,-apple-system,sans-serif; overflow:hidden; }
+
+  /* ---------- topic input screen ---------- */
+  #topicScreen {
+    position:fixed; inset:0; z-index:50; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:24px; padding:24px;
+    background:radial-gradient(ellipse at 30% 20%, #1b1b3a 0%, #000 70%);
+    transition:opacity .3s;
+  }
+  #topicScreen.hidden { opacity:0; pointer-events:none; }
+  #topicScreen h1 { font-size:42px; font-weight:800;
+    background:linear-gradient(90deg,#ff0050,#ff7b00,#ffd000);
+    -webkit-background-clip:text; -webkit-text-fill-color:transparent; }
+  #topicScreen p { color:#999; }
+  #topicForm { display:flex; gap:10px; width:min(480px, 90vw); }
+  #topicInput {
+    flex:1; padding:16px 20px; font-size:18px; border-radius:30px; border:2px solid #333;
+    background:#111; color:#fff; outline:none; transition:border-color .2s;
+  }
+  #topicInput:focus { border-color:#ff0050; }
+  #goBtn {
+    padding:16px 28px; font-size:18px; font-weight:700; border:none; border-radius:30px;
+    background:linear-gradient(90deg,#ff0050,#ff7b00); color:#fff; cursor:pointer;
+  }
+  #goBtn:active { transform:scale(.96); }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; justify-content:center; max-width:480px; }
+  .chip { padding:8px 16px; border-radius:20px; background:#1a1a1a; border:1px solid #333;
+    color:#ccc; cursor:pointer; font-size:14px; }
+  .chip:hover { background:#2a2a2a; border-color:#ff0050; }
+  #loader { display:none; color:#ff7b00; font-size:16px; }
+  #loader.show { display:block; }
+  #errMsg { display:none; color:#ff4444; }
+  #errMsg.show { display:block; }
+
+  /* ---------- feed ---------- */
+  #feed {
+    height:100dvh; width:100vw; overflow-y:scroll;
+    scroll-snap-type:y mandatory; scrollbar-width:none;
+  }
+  #feed::-webkit-scrollbar { display:none; }
+  .slide {
+    height:100dvh; width:100vw; scroll-snap-align:start; scroll-snap-stop:always;
+    position:relative; display:flex; align-items:center; justify-content:center;
+    background:#000;
+  }
+  .player-box {
+    position:relative; height:100%; aspect-ratio:9/16; max-width:100vw; background:#111;
+  }
+  .player-box iframe { width:100%; height:100%; border:0; }
+  .meta {
+    position:absolute; left:12px; bottom:18px; right:70px; z-index:5;
+    text-shadow:0 1px 4px rgba(0,0,0,.9); pointer-events:none;
+  }
+  .meta .title { font-size:15px; font-weight:600; line-height:1.35;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .meta .channel { font-size:13px; color:#ddd; margin-top:6px; }
+
+  /* ---------- top bar ---------- */
+  #topbar {
+    position:fixed; top:0; left:0; right:0; z-index:40; display:none;
+    align-items:center; gap:10px; padding:12px 16px;
+    background:linear-gradient(180deg, rgba(0,0,0,.75), transparent);
+  }
+  #topbar.show { display:flex; }
+  #topicLabel { font-weight:700; font-size:16px; flex:1;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .tbtn { background:rgba(255,255,255,.15); border:none; color:#fff; font-size:14px;
+    padding:8px 14px; border-radius:20px; cursor:pointer; backdrop-filter:blur(6px); }
+  #counter { font-size:13px; color:#bbb; }
+
+  .hint { position:fixed; bottom:24px; left:50%; transform:translateX(-50%);
+    z-index:30; color:#fff; background:rgba(0,0,0,.55); padding:8px 18px; border-radius:20px;
+    font-size:13px; opacity:0; transition:opacity .4s; pointer-events:none; }
+  .hint.show { opacity:1; }
+
+  .endcard { display:flex; flex-direction:column; gap:16px; align-items:center;
+    justify-content:center; color:#888; font-size:18px; }
+</style>
+</head>
+<body>
+
+<div id="topicScreen">
+  <h1>⚡ Shorts</h1>
+  <p>Type a topic — get an endless short-video feed</p>
+  <form id="topicForm">
+    <input id="topicInput" type="text" placeholder="e.g. street food, F1, space…" autocomplete="off" autofocus>
+    <button id="goBtn" type="submit">Go</button>
+  </form>
+  <div class="chips" id="chips"></div>
+  <div id="loader">Curating your feed…</div>
+  <div id="errMsg"></div>
+</div>
+
+<div id="topbar">
+  <button class="tbtn" id="backBtn">← Topic</button>
+  <span id="topicLabel"></span>
+  <span id="counter"></span>
+</div>
+
+<div id="feed"></div>
+<div class="hint" id="hint">Swipe up / scroll for next ↑</div>
+
+<script>
+const SUGGESTIONS = ["sneaker collecting","options trading","street food","F1 racing","space facts","cooking hacks","basketball highlights","retro gaming"];
+const $ = id => document.getElementById(id);
+const feedEl = $("feed");
+
+let topic = "", page = 0, hasMore = true, loading = false;
+let videos = [], players = {}, ytReady = false, currentIdx = -1;
+
+// chips
+SUGGESTIONS.forEach(s => {
+  const c = document.createElement("button");
+  c.className = "chip"; c.textContent = s;
+  c.onclick = () => { $("topicInput").value = s; startTopic(s); };
+  $("chips").appendChild(c);
+});
+
+// YouTube IFrame API
+const tag = document.createElement("script");
+tag.src = "https://www.youtube.com/iframe_api";
+document.head.appendChild(tag);
+window.onYouTubeIframeAPIReady = () => { ytReady = true; };
+
+$("topicForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const t = $("topicInput").value.trim();
+  if (t) startTopic(t);
+});
+$("backBtn").onclick = () => {
+  destroyAll();
+  $("topicScreen").classList.remove("hidden");
+  $("topbar").classList.remove("show");
+  $("topicInput").focus();
+};
+
+async function startTopic(t) {
+  topic = t; page = 0; hasMore = true; videos = []; currentIdx = -1;
+  destroyAll();
+  $("loader").classList.add("show"); $("errMsg").classList.remove("show");
+  try {
+    const ok = await loadPage();
+    $("loader").classList.remove("show");
+    if (!ok || videos.length === 0) {
+      showError("No videos found for that topic — try another phrasing.");
+      return;
+    }
+    $("topicScreen").classList.add("hidden");
+    $("topbar").classList.add("show");
+    $("topicLabel").textContent = "#" + topic;
+    feedEl.scrollTo(0, 0);
+    activate(0);
+    const h = $("hint"); h.classList.add("show");
+    setTimeout(() => h.classList.remove("show"), 3500);
+  } catch (err) {
+    $("loader").classList.remove("show");
+    showError("Feed error: " + err.message);
+  }
+}
+
+function showError(msg) {
+  const e = $("errMsg"); e.textContent = msg; e.classList.add("show");
+}
+
+async function loadPage() {
+  if (loading || !hasMore) return false;
+  loading = true;
+  try {
+    const r = await fetch(`/api/feed?topic=${encodeURIComponent(topic)}&page=${page}`);
+    if (!r.ok) throw new Error("server " + r.status);
+    const data = await r.json();
+    hasMore = data.has_more;
+    data.videos.forEach(v => { addSlide(v, videos.length); videos.push(v); });
+    page++;
+    updateCounter();
+    return true;
+  } finally { loading = false; }
+}
+
+function addSlide(v, idx) {
+  const slide = document.createElement("div");
+  slide.className = "slide"; slide.dataset.idx = idx;
+  slide.innerHTML = `
+    <div class="player-box">
+      <div id="yt-${idx}"></div>
+      <div class="meta">
+        <div class="title">${escapeHtml(v.title)}</div>
+        <div class="channel">@${escapeHtml(v.channel)}${v.views ? " · " + fmtViews(v.views) + " views" : ""}</div>
+      </div>
+    </div>`;
+  feedEl.appendChild(slide);
+  observer.observe(slide);
+}
+
+function escapeHtml(s){ return (s||"").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function fmtViews(n){ return n>1e6 ? (n/1e6).toFixed(1)+"M" : n>1e3 ? (n/1e3).toFixed(0)+"K" : n; }
+
+// Lazy player management: keep only current ±1 instantiated (3 iframes max)
+function ensurePlayer(idx) {
+  if (players[idx] || !videos[idx] || !ytReady) return;
+  const el = document.getElementById("yt-" + idx);
+  if (!el) return;
+  players[idx] = new YT.Player("yt-" + idx, {
+    videoId: videos[idx].id,
+    playerVars: { autoplay:0, controls:1, rel:0, playsinline:1, loop:1, playlist:videos[idx].id, modestbranding:1 },
+  });
+}
+function dropPlayer(idx) {
+  if (!players[idx]) return;
+  try { players[idx].destroy(); } catch(e){}
+  delete players[idx];
+  const slide = feedEl.querySelector(`.slide[data-idx="${idx}"] .player-box`);
+  if (slide && !slide.querySelector(`#yt-${idx}`)) {
+    const d = document.createElement("div"); d.id = "yt-" + idx;
+    slide.prepend(d);
+  }
+}
+function destroyAll() {
+  Object.keys(players).forEach(dropPlayer);
+  players = {}; feedEl.innerHTML = "";
+}
+
+function activate(idx) {
+  if (idx === currentIdx) return;
+  currentIdx = idx;
+  // window of players: idx-1, idx, idx+1
+  Object.keys(players).map(Number).forEach(i => { if (Math.abs(i - idx) > 1) dropPlayer(i); });
+  [idx - 1, idx, idx + 1].forEach(ensurePlayer);
+  // play current, pause neighbors
+  setTimeout(() => {
+    Object.entries(players).forEach(([i, p]) => {
+      if (!p || !p.playVideo) return;
+      try { +i === idx ? (p.playVideo(), p.unMute && p.unMute()) : p.pauseVideo(); } catch(e){}
+    });
+  }, 300);
+  updateCounter();
+  if (videos.length - idx <= 3 && hasMore) loadPage();   // prefetch next page
+}
+
+function updateCounter() {
+  $("counter").textContent = videos.length ? `${Math.max(currentIdx,0)+1}/${videos.length}${hasMore?"+":""}` : "";
+}
+
+const observer = new IntersectionObserver(entries => {
+  entries.forEach(en => {
+    if (en.isIntersecting && en.intersectionRatio >= 0.6)
+      activate(+en.target.dataset.idx);
+  });
+}, { threshold: [0.6] });
+
+// keyboard nav
+document.addEventListener("keydown", e => {
+  if ($("topicScreen").classList.contains("hidden")) {
+    if (e.key === "ArrowDown" || e.key === " ") { e.preventDefault(); scrollToIdx(currentIdx + 1); }
+    if (e.key === "ArrowUp") { e.preventDefault(); scrollToIdx(currentIdx - 1); }
+    if (e.key === "Escape") $("backBtn").click();
+  }
+});
+function scrollToIdx(i) {
+  const s = feedEl.querySelector(`.slide[data-idx="${i}"]`);
+  if (s) s.scrollIntoView({ behavior:"smooth" });
+}
+</script>
+</body>
+</html>
